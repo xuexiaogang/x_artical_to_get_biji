@@ -281,7 +281,7 @@ function updateGetnoteCredentialState(hasClientId, hasKey, setupRequired) {
     badge.textContent = '已配置';
     badge.classList.remove('missing');
     badge.classList.add('ready');
-    hint.textContent = '收藏 X Article 时自动保存正文和图片到 Get 笔记';
+    hint.textContent = '收藏 X 帖子或 Article 时自动保存正文和图片到 Get 笔记';
     return;
   }
 
@@ -289,11 +289,11 @@ function updateGetnoteCredentialState(hasClientId, hasKey, setupRequired) {
   badge.classList.remove('ready');
   badge.classList.add('missing');
   if (setupRequired && !hasClientId && !hasKey) {
-    hint.textContent = '上次收藏需要 GETNOTE_CLIENT_ID 和 GETNOTE_API_KEY；填写并保存后重新收藏文章即可同步';
+    hint.textContent = '上次收藏需要 GETNOTE_CLIENT_ID 和 GETNOTE_API_KEY；填写并保存后重新收藏内容即可同步';
   } else if (setupRequired && !hasClientId) {
-    hint.textContent = '上次收藏还需要 GETNOTE_CLIENT_ID；填写并保存后重新收藏文章即可同步';
+    hint.textContent = '上次收藏还需要 GETNOTE_CLIENT_ID；填写并保存后重新收藏内容即可同步';
   } else if (setupRequired && !hasKey) {
-    hint.textContent = '上次收藏还需要 GETNOTE_API_KEY；填写并保存后重新收藏文章即可同步';
+    hint.textContent = '上次收藏还需要 GETNOTE_API_KEY；填写并保存后重新收藏内容即可同步';
   } else if (!hasClientId && !hasKey) {
     hint.textContent = '首次使用前请填写 GETNOTE_CLIENT_ID 和 GETNOTE_API_KEY';
   } else if (!hasClientId) {

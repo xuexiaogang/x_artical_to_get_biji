@@ -552,9 +552,44 @@ function buildGetnoteTitle(tweetData, articleContent) {
     || tweetData.text
     || tweetData.cardText
     || tweetData.fallbackText
+    || tweetData.quotedText
     || 'X Article';
   title = title.replace(/[\n\r]+/g, ' ').replace(/\s+/g, ' ').trim();
   return title.slice(0, 120) || 'X Article';
+}
+
+function buildGetnoteBody(tweetData, articleContent) {
+  if (articleContent && articleContent.body) {
+    return stripArticleMetadataPrefix(
+      articleContent.body,
+      articleContent.title || '',
+      tweetData.author || 'unknown'
+    );
+  }
+
+  var parts = [];
+  var text = (tweetData.text || '').trim();
+  var cardText = (tweetData.cardText || '').trim();
+  var fallbackText = (tweetData.fallbackText || '').trim();
+  var quotedText = (tweetData.quotedText || '').trim();
+
+  if (text) {
+    parts.push(text);
+  }
+  if (cardText && cardText !== text) {
+    parts.push('### 卡片内容\n\n' + cardText);
+  }
+  if (!text && !cardText && fallbackText) {
+    parts.push(stripArticleMetadataPrefix(fallbackText, '', tweetData.author || 'unknown'));
+  }
+  if (quotedText) {
+    var quotedTitle = tweetData.quotedAuthor
+      ? '### 引用内容（' + tweetData.quotedAuthor + '）'
+      : '### 引用内容';
+    parts.push(quotedTitle + '\n\n' + quotedText);
+  }
+
+  return parts.join('\n\n').trim();
 }
 
 function buildGetnoteMarkdown(tweetData, articleContent) {
@@ -568,11 +603,7 @@ function buildGetnoteMarkdown(tweetData, articleContent) {
     + String(now.getHours()).padStart(2, '0') + ':'
     + String(now.getMinutes()).padStart(2, '0');
 
-  var cleanBody = stripArticleMetadataPrefix(
-    (articleContent && articleContent.body) || '',
-    (articleContent && articleContent.title) || '',
-    author
-  );
+  var cleanBody = buildGetnoteBody(tweetData, articleContent);
   var imageUrls = (articleContent && articleContent.imageUrls) || [];
 
   var lines = [];
@@ -606,6 +637,7 @@ function buildGetnoteMarkdown(tweetData, articleContent) {
   }
 
   if (tweetData.referencedUrls && tweetData.referencedUrls.length > 0) {
+    lines.push('');
     lines.push('## 相关链接');
     lines.push('');
     tweetData.referencedUrls.forEach(function (url) {
@@ -616,8 +648,14 @@ function buildGetnoteMarkdown(tweetData, articleContent) {
   return lines.join('\n').trim();
 }
 
-async function saveArticleToGetNote(tweetData, articleContent, isArticle) {
-  if (!isArticle || !articleContent || !articleContent.body) {
+function hasGetnoteContent(tweetData, articleContent) {
+  if (buildGetnoteBody(tweetData || {}, articleContent).trim()) return true;
+  if (articleContent && articleContent.imageUrls && articleContent.imageUrls.length > 0) return true;
+  return !!(tweetData && tweetData.referencedUrls && tweetData.referencedUrls.length > 0);
+}
+
+async function saveBookmarkToGetNote(tweetData, articleContent, isArticle) {
+  if (!hasGetnoteContent(tweetData, articleContent)) {
     return { status: 'skipped' };
   }
 
@@ -639,9 +677,10 @@ async function saveArticleToGetNote(tweetData, articleContent, isArticle) {
     title: buildGetnoteTitle(tweetData, articleContent),
     content: buildGetnoteMarkdown(tweetData, articleContent),
     note_type: 'plain_text',
-    tags: ['X文章', 'Get笔记'],
+    tags: [isArticle ? 'X文章' : 'X推文', 'Get笔记'],
     parent_id: 0,
   };
+  var imageCount = (articleContent && articleContent.imageUrls ? articleContent.imageUrls.length : 0);
 
   try {
     var data = await callGetnoteSave(credentials.apiKey, credentials.clientId, payload);
@@ -653,14 +692,14 @@ async function saveArticleToGetNote(tweetData, articleContent, isArticle) {
         success: true,
         noteId: noteId,
         title: payload.title,
-        imageCount: (articleContent.imageUrls || []).length,
+        imageCount: imageCount,
       },
     });
     return {
       status: 'saved',
       noteId: noteId,
       noteUrl: noteId ? ('https://biji.com/note/' + noteId) : '',
-      imageCount: (articleContent.imageUrls || []).length,
+      imageCount: imageCount,
     };
   } catch (err) {
     await chrome.storage.local.set({
@@ -746,7 +785,7 @@ async function handleBookmarkRequest(tweetData, articleUrl, quotedTweetUrl) {
   }
 
   const isArticle = !!(articleContent && articleContent.body);
-  const getnote = await saveArticleToGetNote(tweetData, articleContent, isArticle);
+  const getnote = await saveBookmarkToGetNote(tweetData, articleContent, isArticle);
   return { tldr: '', articleContent, quotedFullContent, isArticle, mode: 'raw', getnote };
 }
 

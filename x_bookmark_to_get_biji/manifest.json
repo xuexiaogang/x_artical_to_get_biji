@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "x_bookmark_to_get_biji",
   "version": "1.0.0",
-  "description": "收藏 X Article 时自动抓取正文和图片，并保存到 Get 笔记",
+  "description": "收藏 X 帖子或 Article 时自动保存正文到 Get 笔记",
   "permissions": [
     "storage",
     "scripting",

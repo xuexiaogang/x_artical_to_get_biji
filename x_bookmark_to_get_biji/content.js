@@ -101,6 +101,7 @@
 
     if (getnote.status === 'saved') {
       const imageText = typeof getnote.imageCount === 'number'
+        && getnote.imageCount > 0
         ? '，图片 ' + getnote.imageCount + ' 张'
         : '';
       const urlText = getnote.noteUrl ? '\n- ' + getnote.noteUrl : '';
@@ -109,7 +110,7 @@
 
     if (getnote.status === 'missing_credentials' || getnote.status === 'missing_key') {
       return '**Get 笔记**\n- ' + (getnote.message || '需要先填写 GETNOTE_CLIENT_ID 和 GETNOTE_API_KEY')
-        + '。请打开插件设置，保存后重新收藏这篇文章。';
+        + '。请打开插件设置，保存后重新收藏这条内容。';
     }
 
     if (getnote.status === 'failed') {

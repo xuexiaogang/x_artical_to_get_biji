@@ -1,11 +1,12 @@
 # x_bookmark_to_get_biji
 
-这是一个 Chrome 浏览器扩展。它会监听你在 X / Twitter 上点击“收藏/书签”的动作；当收藏的是 X Article 长文章时，扩展会自动抓取文章正文和图片，并保存到 Get 笔记中。
+这是一个 Chrome 浏览器扩展。它会监听你在 X / Twitter 上点击“收藏/书签”的动作；收藏普通帖子时会保存帖子正文，收藏 X Article 长文章时会额外抓取文章正文和图片，并保存到 Get 笔记中。
 
 扩展聚焦于 Get 笔记同步，同时保留本地 Markdown 下载、历史记录和自定义保存路径能力。
 
 ## 功能概览
 
+- 收藏普通 X 帖子时自动保存作者、来源链接、正文、互动数据和相关链接。
 - 收藏 X Article 时自动抓取文章标题、作者、来源链接、正文、互动数据和图片。
 - 自动创建 Get 笔记文本笔记，正文使用 Markdown 格式，图片以 Markdown 图片链接写入。
 - 首次使用会检查 `GETNOTE_CLIENT_ID` 和 `GETNOTE_API_KEY` 是否已配置；未配置时在页面卡片和扩展图标上提示。
@@ -35,35 +36,35 @@
 4. 在“Get 笔记同步”区域填写 `GETNOTE_CLIENT_ID` 和 `GETNOTE_API_KEY`。
 5. 点击“保存设置”。
 
-如果你还没有配置 `GETNOTE_CLIENT_ID` 或 `GETNOTE_API_KEY` 就收藏 X Article，页面右下角会提示缺少的字段。填写并保存后，重新收藏文章即可同步。
+如果你还没有配置 `GETNOTE_CLIENT_ID` 或 `GETNOTE_API_KEY` 就收藏 X 帖子或 Article，页面右下角会提示缺少的字段。填写并保存后，重新收藏内容即可同步。
 
 ## 使用方法
 
 1. 打开 X / Twitter。
-2. 找到一篇 X Article 长文章。
-3. 点击文章对应帖子的收藏/书签按钮。
-4. 扩展会在后台打开隐藏标签页抓取文章内容。
+2. 找到一条普通 X 帖子或一篇 X Article 长文章。
+3. 点击对应帖子的收藏/书签按钮。
+4. 如果是 X Article，扩展会在后台打开隐藏标签页抓取文章内容；普通帖子会直接使用当前页面提取到的内容。
 5. 页面右下角会弹出状态卡片：
    - 保存成功时显示 Get 笔记内链，例如 `https://biji.com/note/{note_id}`。
    - 未配置凭证时提示先填写 `GETNOTE_CLIENT_ID` 和 `GETNOTE_API_KEY`。
    - API 调用失败时显示失败原因。
-6. 打开 Get 笔记，即可看到新保存的文章笔记。
+6. 打开 Get 笔记，即可看到新保存的笔记。
 
 ## 保存到 Get 笔记的内容格式
 
 扩展会创建 `plain_text` 类型笔记，内容结构如下：
 
 ```markdown
-# 文章标题
+# 帖子正文或文章标题
 
-> 来源: https://x.com/user/articles/123456
+> 来源: https://x.com/user/status/123456
 > 作者: 作者名
 > 保存时间: 2026-06-18 12:30
 > 互动: 回复 0 · 转发 0 · 喜欢 0 · 浏览 0
 
 ## 原文
 
-文章正文...
+帖子正文或文章正文...
 
 ## 图片
 
@@ -76,8 +77,8 @@
 
 默认会添加标签：
 
-- `X Article`
-- `X文章`
+- 普通帖子：`X推文`
+- Article：`X文章`
 - `Get笔记`
 
 ## 本地 Markdown 归档（可选）
@@ -114,13 +115,13 @@ Downloads/x_bookmark_to_get_biji/
 
 ## 常见问题
 
-### 1. 为什么普通推文没有保存到 Get 笔记？
+### 1. 普通推文会保存到 Get 笔记吗？
 
-当前实现针对 X Article 长文章保存到 Get 笔记。普通推文不会创建 Get 笔记。
+会。普通帖子会保存当前页面可提取到的正文、互动数据和相关链接；X Article 会额外抓取长文正文和图片。
 
 ### 2. 收藏后提示需要填写 GETNOTE_CLIENT_ID 或 GETNOTE_API_KEY 怎么办？
 
-点击扩展图标，在“Get 笔记同步”区域填写 `GETNOTE_CLIENT_ID` 和 `GETNOTE_API_KEY`，点击“保存设置”，然后重新收藏这篇文章。
+点击扩展图标，在“Get 笔记同步”区域填写 `GETNOTE_CLIENT_ID` 和 `GETNOTE_API_KEY`，点击“保存设置”，然后重新收藏这条内容。
 
 ### 3. API Key 保存在哪里？
 

@@ -105,20 +105,51 @@ function buildGetnoteTitle(tweetData, articleContent) {
     || tweetData.text
     || tweetData.cardText
     || tweetData.fallbackText
+    || tweetData.quotedText
     || 'X Article';
   title = title.replace(/[\n\r]+/g, ' ').replace(/\s+/g, ' ').trim();
   return title.slice(0, 120) || 'X Article';
+}
+
+function buildGetnoteBody(tweetData, articleContent) {
+  if (articleContent && articleContent.body) {
+    return stripArticleMetadataPrefix(
+      articleContent.body,
+      articleContent.title || '',
+      tweetData.author || 'unknown'
+    );
+  }
+
+  var parts = [];
+  var text = (tweetData.text || '').trim();
+  var cardText = (tweetData.cardText || '').trim();
+  var fallbackText = (tweetData.fallbackText || '').trim();
+  var quotedText = (tweetData.quotedText || '').trim();
+
+  if (text) {
+    parts.push(text);
+  }
+  if (cardText && cardText !== text) {
+    parts.push('### 卡片内容\n\n' + cardText);
+  }
+  if (!text && !cardText && fallbackText) {
+    parts.push(stripArticleMetadataPrefix(fallbackText, '', tweetData.author || 'unknown'));
+  }
+  if (quotedText) {
+    var quotedTitle = tweetData.quotedAuthor
+      ? '### 引用内容（' + tweetData.quotedAuthor + '）'
+      : '### 引用内容';
+    parts.push(quotedTitle + '\n\n' + quotedText);
+  }
+
+  return parts.join('\n\n').trim();
 }
 
 function buildGetnoteMarkdown(tweetData, articleContent) {
   var title = buildGetnoteTitle(tweetData, articleContent);
   var author = tweetData.author || 'unknown';
   var sourceUrl = tweetData.tweetUrl || tweetData.url || '';
-  var cleanBody = stripArticleMetadataPrefix(
-    (articleContent && articleContent.body) || '',
-    (articleContent && articleContent.title) || '',
-    author
-  );
+  var cleanBody = buildGetnoteBody(tweetData, articleContent);
   var imageUrls = (articleContent && articleContent.imageUrls) || [];
   var lines = [];
 
@@ -138,6 +169,15 @@ function buildGetnoteMarkdown(tweetData, articleContent) {
     imageUrls.forEach(function (url, index) {
       lines.push('![' + title + ' - image ' + (index + 1) + '](' + escapeMarkdownLinkUrl(url) + ')');
       lines.push('');
+    });
+  }
+
+  if (tweetData.referencedUrls && tweetData.referencedUrls.length > 0) {
+    lines.push('');
+    lines.push('## 相关链接');
+    lines.push('');
+    tweetData.referencedUrls.forEach(function (url) {
+      lines.push('- [' + escapeMarkdownLinkText(url) + '](' + escapeMarkdownLinkUrl(url) + ')');
     });
   }
 
@@ -415,6 +455,20 @@ describe('Get Note helpers', () => {
     expect(markdown).toContain('Actual article body');
     expect(markdown).not.toContain('@jane');
     expect(markdown).toContain('![Launch Notes - image 1](https://pbs.twimg.com/media/foo?format=jpg&name=large)');
+  });
+
+  it('builds markdown from a regular X post without article content', () => {
+    var markdown = buildGetnoteMarkdown(
+      {
+        author: 'Jane',
+        tweetUrl: 'https://x.com/jane/status/456',
+        text: '普通消息也应该保存到 Get 笔记',
+      },
+      null
+    );
+    expect(markdown).toContain('# 普通消息也应该保存到 Get 笔记');
+    expect(markdown).toContain('普通消息也应该保存到 Get 笔记');
+    expect(markdown).not.toContain('（未提取到正文）');
   });
 
   it('extracts note id from supported Get Note response shapes', () => {
