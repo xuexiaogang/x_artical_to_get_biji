@@ -1,14 +1,14 @@
 # x_bookmark_to_get_biji
 
-这是一个 Chrome 浏览器扩展。它会监听你在 X / Twitter 上点击“收藏/书签”的动作；收藏普通帖子时会保存帖子正文，收藏 X Article 长文章时会额外抓取文章正文和图片，并保存到 Get 笔记中。
+这是一个 Chrome 浏览器扩展。它会监听你在 X / Twitter 上点击“收藏/书签”的动作；收藏普通帖子时会保存帖子正文，收藏 X Article 长文章时会额外抓取文章正文，并保存到 Get 笔记中。
 
 扩展聚焦于 Get 笔记同步，同时保留本地 Markdown 下载、历史记录和自定义保存路径能力。
 
 ## 功能概览
 
 - 收藏普通 X 帖子时自动保存作者、来源链接、正文、互动数据和相关链接。
-- 收藏 X Article 时自动抓取文章标题、作者、来源链接、正文、互动数据和图片。
-- 自动创建 Get 笔记文本笔记，正文使用 Markdown 格式，图片以 Markdown 图片链接写入。
+- 收藏 X Article 时自动抓取文章标题、作者、来源链接、正文和互动数据。
+- 自动创建 Get 笔记文本笔记，正文使用 Markdown 格式；保存到 Get 笔记时不写入图片。
 - 首次使用会检查 `GETNOTE_CLIENT_ID` 和 `GETNOTE_API_KEY` 是否已配置；未配置时在页面卡片和扩展图标上提示。
 - `GETNOTE_API_KEY` 使用 AES-GCM 加密后保存在本机 `chrome.storage.local`，`GETNOTE_CLIENT_ID` 也保存在本机，不会同步到云端。
 - 可选自动下载 Markdown 文件到本地，支持 Native Helper 选择自定义保存目录。
@@ -66,10 +66,6 @@
 
 帖子正文或文章正文...
 
-## 图片
-
-![文章标题 - image 1](https://pbs.twimg.com/media/xxx?format=jpg&name=large)
-
 ## 相关链接
 
 - [https://example.com](https://example.com)
@@ -109,7 +105,7 @@ Downloads/x_bookmark_to_get_biji/
 
 | 提示 | 含义 | 处理方式 |
 | --- | --- | --- |
-| 已保存正文到 Get 笔记 | 文章已成功写入 Get 笔记 | 可点击或复制笔记内链查看 |
+| 已保存文字内容到 Get 笔记 | 文章文字已成功写入 Get 笔记 | 可点击或复制笔记内链查看 |
 | 需要先填写 GETNOTE_CLIENT_ID 和 GETNOTE_API_KEY | 尚未完整配置 Get 笔记凭证 | 打开扩展设置填写并保存 |
 | Get 笔记保存失败 | API 调用失败 | 检查 API Key、会员权限、网络或稍后重试 |
 
@@ -117,7 +113,7 @@ Downloads/x_bookmark_to_get_biji/
 
 ### 1. 普通推文会保存到 Get 笔记吗？
 
-会。普通帖子会保存当前页面可提取到的正文、互动数据和相关链接；X Article 会额外抓取长文正文和图片。
+会。普通帖子会保存当前页面可提取到的正文、互动数据和相关链接；X Article 会额外抓取长文正文。
 
 ### 2. 收藏后提示需要填写 GETNOTE_CLIENT_ID 或 GETNOTE_API_KEY 怎么办？
 
@@ -129,7 +125,7 @@ Downloads/x_bookmark_to_get_biji/
 
 ### 4. 为什么 Get 笔记里看不到图片？
 
-扩展会提取 X Article 正文区域中可访问的图片链接，并写入 Markdown。若 X 页面没有渲染图片、图片链接过期、网络无法访问，Get 笔记中可能只显示正文。
+扩展保存到 Get 笔记时只写入文字内容，不写入图片链接。
 
 ## 开发与测试
 

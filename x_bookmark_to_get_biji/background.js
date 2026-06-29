@@ -547,15 +547,78 @@ async function clearGetnoteSetupRequired() {
   }
 }
 
+function normalizeGetnoteTitle(title) {
+  var value = (title || '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/[\n\r]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!value) return '';
+
+  value = value
+    .replace(/\s+\|\s+(?:X|Twitter)$/i, '')
+    .replace(/\s+\/\s+(?:X|Twitter)$/i, '')
+    .replace(/\s+-\s+(?:X|Twitter)$/i, '')
+    .trim();
+
+  var quotedTitle = value.match(/^.+?\s+on\s+X[:：]\s*["“「]?(.+?)["”」]?\s*$/i)
+    || value.match(/^X\s+上的.+?[:：]\s*["“「]?(.+?)["”」]?\s*$/i)
+    || value.match(/^.+?在\s*X\s*上[:：]\s*["“「]?(.+?)["”」]?\s*$/i);
+  if (quotedTitle && quotedTitle[1]) {
+    value = quotedTitle[1].trim();
+  }
+
+  return value
+    .replace(/^["“「'‘]+/, '')
+    .replace(/["”」'’]+$/, '')
+    .trim();
+}
+
+function isUsefulGetnoteTitle(title) {
+  var value = normalizeGetnoteTitle(title);
+  if (!value || value.length < 2) return false;
+  if (/^(X|Twitter|Home|(?:X\s+)?Artic(?:le|al)s?|Notifications|Messages|Bookmarks)$/i.test(value)) return false;
+  return true;
+}
+
+function deriveGetnoteTitleFromArticleBody(body, author) {
+  var cleanAuthor = normalizeGetnoteTitle((author || '').split('\n')[0]);
+  var lines = (body || '').split('\n');
+  var maxScan = Math.min(lines.length, 20);
+
+  for (var i = 0; i < maxScan; i++) {
+    var title = normalizeGetnoteTitle(lines[i]);
+    if (!isUsefulGetnoteTitle(title)) continue;
+    if (cleanAuthor && title === cleanAuthor) continue;
+    if (/^@\w+$/.test(title)) continue;
+    if (title === '·') continue;
+    if (/^(Follow|Following|关注|已关注|回关|Edited)$/i.test(title)) continue;
+    if (/^\d{1,2}月\d{1,2}日$/.test(title)) continue;
+    if (/^\d{1,2}\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(title)) continue;
+    if (/^[\d,.]+[万亿KkMm]?$/.test(title)) continue;
+    return title;
+  }
+
+  return '';
+}
+
 function buildGetnoteTitle(tweetData, articleContent) {
-  var title = (articleContent && articleContent.title)
-    || tweetData.text
-    || tweetData.cardText
-    || tweetData.fallbackText
-    || tweetData.quotedText
-    || 'X Article';
-  title = title.replace(/[\n\r]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return title.slice(0, 120) || 'X Article';
+  var candidates = [
+    articleContent && articleContent.title,
+    articleContent && deriveGetnoteTitleFromArticleBody(articleContent.body, tweetData.author),
+    tweetData.articleTitle,
+    tweetData.text,
+    tweetData.cardText,
+    tweetData.fallbackText,
+    tweetData.quotedText,
+  ];
+
+  for (var i = 0; i < candidates.length; i++) {
+    var title = normalizeGetnoteTitle(candidates[i]);
+    if (isUsefulGetnoteTitle(title)) return title.slice(0, 120);
+  }
+
+  return 'X Article';
 }
 
 function buildGetnoteBody(tweetData, articleContent) {
@@ -604,7 +667,6 @@ function buildGetnoteMarkdown(tweetData, articleContent) {
     + String(now.getMinutes()).padStart(2, '0');
 
   var cleanBody = buildGetnoteBody(tweetData, articleContent);
-  var imageUrls = (articleContent && articleContent.imageUrls) || [];
 
   var lines = [];
   lines.push('# ' + title);
@@ -626,16 +688,6 @@ function buildGetnoteMarkdown(tweetData, articleContent) {
   lines.push('');
   lines.push(cleanBody || '（未提取到正文）');
 
-  if (imageUrls.length > 0) {
-    lines.push('');
-    lines.push('## 图片');
-    lines.push('');
-    imageUrls.forEach(function (url, index) {
-      lines.push('![' + title + ' - image ' + (index + 1) + '](' + escapeMarkdownLinkUrl(url) + ')');
-      lines.push('');
-    });
-  }
-
   if (tweetData.referencedUrls && tweetData.referencedUrls.length > 0) {
     lines.push('');
     lines.push('## 相关链接');
@@ -650,7 +702,6 @@ function buildGetnoteMarkdown(tweetData, articleContent) {
 
 function hasGetnoteContent(tweetData, articleContent) {
   if (buildGetnoteBody(tweetData || {}, articleContent).trim()) return true;
-  if (articleContent && articleContent.imageUrls && articleContent.imageUrls.length > 0) return true;
   return !!(tweetData && tweetData.referencedUrls && tweetData.referencedUrls.length > 0);
 }
 
@@ -680,8 +731,6 @@ async function saveBookmarkToGetNote(tweetData, articleContent, isArticle) {
     tags: [isArticle ? 'X文章' : 'X推文', 'Get笔记'],
     parent_id: 0,
   };
-  var imageCount = (articleContent && articleContent.imageUrls ? articleContent.imageUrls.length : 0);
-
   try {
     var data = await callGetnoteSave(credentials.apiKey, credentials.clientId, payload);
     var noteId = extractGetnoteNoteId(data);
@@ -692,14 +741,12 @@ async function saveBookmarkToGetNote(tweetData, articleContent, isArticle) {
         success: true,
         noteId: noteId,
         title: payload.title,
-        imageCount: imageCount,
       },
     });
     return {
       status: 'saved',
       noteId: noteId,
       noteUrl: noteId ? ('https://biji.com/note/' + noteId) : '',
-      imageCount: imageCount,
     };
   } catch (err) {
     await chrome.storage.local.set({
@@ -764,13 +811,36 @@ function isAllowedFetchUrl(url) {
   }
 }
 
+function getXContentId(url) {
+  try {
+    var parsed = new URL(url);
+    var match = parsed.pathname.match(/\/status\/(\d+)/)
+      || parsed.pathname.match(/\/i\/article\/(\d+)/)
+      || parsed.pathname.match(/\/articles?\/(\d+)/);
+    return match ? match[1] : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function chooseArticleFetchUrl(articleUrl, tweetData) {
+  var tweetUrl = (tweetData && (tweetData.tweetUrl || tweetData.url)) || '';
+  var tweetId = getXContentId(tweetUrl);
+  var articleId = getXContentId(articleUrl);
+  if (tweetId && articleId && tweetId !== articleId) {
+    return tweetUrl;
+  }
+  return articleUrl;
+}
+
 // ── Main handler ────────────────────────────────────────────────────────────────
 
 async function handleBookmarkRequest(tweetData, articleUrl, quotedTweetUrl) {
   // Fetch full article content if an article URL was detected
   let articleContent = null;
-  if (articleUrl) {
-    articleContent = await fetchPageContent(articleUrl);
+  var articleFetchUrl = chooseArticleFetchUrl(articleUrl, tweetData);
+  if (articleFetchUrl) {
+    articleContent = await fetchPageContent(articleFetchUrl);
   }
 
   // Fetch full quoted tweet / thread content if:
@@ -855,104 +925,120 @@ function waitForTabLoad(tabId, timeoutMs) {
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 function extractPageContent(expectedId, isArticleUrl) {
-  function collectArticleImages(root) {
-    if (!root) return [];
-    var images = root.querySelectorAll('img');
-    var seen = new Set();
-    var urls = [];
+  function cleanArticleTitleCandidate(text) {
+    var value = (text || '')
+      .replace(/\u00a0/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!value) return '';
 
-    for (var i = 0; i < images.length; i++) {
-      var raw = pickBestImageSource(images[i]);
-      var normalized = normalizeArticleImageUrl(raw);
-      if (!normalized) continue;
-      if (seen.has(normalized)) continue;
-      seen.add(normalized);
-      urls.push(normalized);
+    value = value
+      .replace(/\s+\|\s+(?:X|Twitter)$/i, '')
+      .replace(/\s+\/\s+(?:X|Twitter)$/i, '')
+      .replace(/\s+-\s+(?:X|Twitter)$/i, '')
+      .trim();
+
+    var quotedTitle = value.match(/^.+?\s+on\s+X[:：]\s*["“「]?(.+?)["”」]?\s*$/i)
+      || value.match(/^X\s+上的.+?[:：]\s*["“「]?(.+?)["”」]?\s*$/i)
+      || value.match(/^.+?在\s*X\s*上[:：]\s*["“「]?(.+?)["”」]?\s*$/i);
+    if (quotedTitle && quotedTitle[1]) {
+      value = quotedTitle[1].trim();
     }
 
-    return urls;
+    value = value
+      .replace(/^["“「'‘]+/, '')
+      .replace(/["”」'’]+$/, '')
+      .trim();
+
+    return value;
   }
 
-  function pickBestImageSource(img) {
-    var srcset = img.getAttribute('srcset') || '';
-    if (srcset) {
-      var candidates = srcset.split(',')
-        .map(function (part) { return part.trim().split(/\s+/)[0]; })
-        .filter(Boolean);
-      if (candidates.length > 0) return candidates[candidates.length - 1];
-    }
-    return img.currentSrc || img.src || img.getAttribute('src') || '';
+  function isLikelyArticleTitle(text) {
+    var value = cleanArticleTitleCandidate(text);
+    if (!value || value.length < 3 || value.length > 220) return false;
+    if (/^@\w+$/.test(value)) return false;
+    if (/^(X|Twitter|Home|(?:X\s+)?Artic(?:le|al)s?|Notifications|Messages|Bookmarks)$/i.test(value)) return false;
+    if (/^(Follow|Following|关注|已关注|回关|Edited)$/i.test(value)) return false;
+    if (/^\d{1,2}月\d{1,2}日$/.test(value)) return false;
+    if (/^\d{1,2}\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(value)) return false;
+    if (/^[\d,.]+[万亿KkMm]?$/.test(value)) return false;
+    return true;
   }
 
-  function normalizeArticleImageUrl(raw) {
-    if (!raw) return '';
+  function pickTitleFromTextBlock(text) {
+    var lines = (text || '').split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var candidate = cleanArticleTitleCandidate(lines[i]);
+      if (isLikelyArticleTitle(candidate)) return candidate;
+    }
+    return '';
+  }
 
-    var parsed;
-    try {
-      parsed = new URL(raw, window.location.origin);
-    } catch (_) {
-      return '';
+  function readMetaArticleTitle() {
+    var selectors = [
+      'meta[property="og:title"]',
+      'meta[name="twitter:title"]',
+      'meta[name="title"]',
+    ];
+    for (var i = 0; i < selectors.length; i++) {
+      var meta = document.querySelector(selectors[i]);
+      var content = meta ? meta.getAttribute('content') : '';
+      var candidate = cleanArticleTitleCandidate(content);
+      if (isLikelyArticleTitle(candidate)) return candidate;
+    }
+    var docTitle = cleanArticleTitleCandidate(document.title);
+    return isLikelyArticleTitle(docTitle) ? docTitle : '';
+  }
+
+  function findHeadingTitleOutsideBody(bodyContainer) {
+    var headings = document.querySelectorAll('main h1, main [role="heading"][aria-level="1"]');
+    for (var i = 0; i < headings.length; i++) {
+      if (bodyContainer && bodyContainer.contains(headings[i])) continue;
+      var candidate = cleanArticleTitleCandidate(headings[i].innerText || headings[i].textContent || '');
+      if (isLikelyArticleTitle(candidate)) return candidate;
+    }
+    return '';
+  }
+
+  function findNearbyArticleTitle(bodyContainer, includeTextFallback) {
+    if (!bodyContainer || !bodyContainer.parentElement) return '';
+
+    var parent = bodyContainer.parentElement;
+    var siblings = [];
+    var child = parent.firstElementChild;
+    while (child && child !== bodyContainer) {
+      siblings.push(child);
+      child = child.nextElementSibling;
     }
 
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
-
-    var host = parsed.hostname.toLowerCase();
-    var path = parsed.pathname;
-    var urlText = parsed.toString();
-
-    if (/\/profile_images\//i.test(path)
-        || /\/profile_banners\//i.test(path)
-        || /\/emoji\//i.test(path)
-        || /abs\.twimg\.com\/emoji/i.test(urlText)
-        || /default_profile/i.test(urlText)) {
-      return '';
+    for (var i = 0; i < siblings.length; i++) {
+      var heading = siblings[i].matches && siblings[i].matches('h1, [role="heading"][aria-level="1"]')
+        ? siblings[i]
+        : siblings[i].querySelector && siblings[i].querySelector('h1, [role="heading"][aria-level="1"]');
+      if (!heading) continue;
+      var headingTitle = cleanArticleTitleCandidate(heading.innerText || heading.textContent || '');
+      if (isLikelyArticleTitle(headingTitle)) return headingTitle;
     }
 
-    if (host === 'pbs.twimg.com') {
-      if (!/\/media\//i.test(path) && !/\/tweet_video_thumb\//i.test(path)) {
-        return '';
+    if (includeTextFallback) {
+      for (var j = 0; j < siblings.length; j++) {
+        var textTitle = pickTitleFromTextBlock(siblings[j].innerText || siblings[j].textContent || '');
+        if (textTitle) return textTitle;
       }
-      if (parsed.searchParams.has('name')) {
-        parsed.searchParams.set('name', 'large');
-      }
-      return parsed.toString();
     }
 
-    return parsed.toString();
+    return '';
   }
 
-  function wait(ms) {
-    return new Promise(function (resolve) { setTimeout(resolve, ms); });
-  }
+  function extractArticleTitle(bodyContainer) {
+    var title = findNearbyArticleTitle(bodyContainer, false)
+      || readMetaArticleTitle()
+      || findHeadingTitleOutsideBody(bodyContainer)
+      || findNearbyArticleTitle(bodyContainer, true);
+    if (title) return title;
 
-  async function collectArticleImagesAfterLazyLoad(root) {
-    var scope = root && root.closest ? (root.closest('main') || root) : (root || document.querySelector('main') || document.body);
-    var scrollEl = document.scrollingElement || document.documentElement;
-    var originalY = window.scrollY || scrollEl.scrollTop || 0;
-    var lastCount = -1;
-    var stableRounds = 0;
-
-    for (var i = 0; i < 12; i++) {
-      var maxScroll = Math.max(scrollEl.scrollHeight, document.body.scrollHeight, document.documentElement.scrollHeight);
-      var step = Math.max(500, Math.floor(window.innerHeight * 0.85));
-      var target = Math.min(maxScroll, i * step);
-      window.scrollTo(0, target);
-      await wait(450);
-
-      var count = collectArticleImages(scope).length;
-      var nearBottom = target + window.innerHeight >= maxScroll - 80;
-      if (count === lastCount && nearBottom) {
-        stableRounds++;
-        if (stableRounds >= 2) break;
-      } else {
-        stableRounds = 0;
-      }
-      lastCount = count;
-    }
-
-    window.scrollTo(0, originalY);
-    await wait(120);
-    return collectArticleImages(scope);
+    var fallbackTitle = cleanArticleTitleCandidate(document.title);
+    return isLikelyArticleTitle(fallbackTitle) ? fallbackTitle : 'X Article';
   }
 
   return new Promise((resolve) => {
@@ -960,19 +1046,11 @@ function extractPageContent(expectedId, isArticleUrl) {
     var maxAttempts = 16;
     var resolving = false;
 
-    function finishWithImages(result, imageRoot) {
+    function finishResult(result) {
       if (resolving) return;
       resolving = true;
       clearInterval(timer);
-      collectArticleImagesAfterLazyLoad(imageRoot)
-        .then(function (imageUrls) {
-          result.imageUrls = imageUrls;
-          resolve(result);
-        })
-        .catch(function () {
-          result.imageUrls = collectArticleImages(imageRoot);
-          resolve(result);
-        });
+      resolve(result);
     }
 
     var timer = setInterval(function () {
@@ -1001,12 +1079,10 @@ function extractPageContent(expectedId, isArticleUrl) {
       for (var i = 0; i < articleSelectors.length; i++) {
         var el = document.querySelector(articleSelectors[i]);
         if (el && el.innerText.trim().length > 100) {
-          var h1 = document.querySelector('h1');
-          var imageRoot = el.closest('article') || el.closest('main') || el;
-          finishWithImages({
-            title: h1 ? h1.innerText : document.title,
+          finishResult({
+            title: extractArticleTitle(el),
             body: el.innerText.trim().slice(0, 15000),
-          }, imageRoot);
+          });
           return;
         }
       }
@@ -1051,25 +1127,10 @@ function extractPageContent(expectedId, isArticleUrl) {
           if (bodyContainer && bodyContainer.innerText.trim().length > 200) {
             var statusEls = bodyContainer.querySelectorAll('[role="status"]');
             for (var s = 0; s < statusEls.length; s++) statusEls[s].remove();
-            var titleText = '';
-            var parentEl = bodyContainer.parentElement;
-            if (parentEl) {
-              var child = parentEl.firstElementChild;
-              while (child && child !== bodyContainer) {
-                var t = child.innerText.trim();
-                if (t && t.length > 5 && t.length < 200
-                    && t.indexOf('@') === -1 && t.indexOf('\n') === -1) {
-                  titleText = t;
-                  break;
-                }
-                child = child.nextElementSibling;
-              }
-            }
-            if (!titleText) titleText = document.title;
-            finishWithImages({
-              title: titleText,
+            finishResult({
+              title: extractArticleTitle(bodyContainer),
               body: bodyContainer.innerText.trim().slice(0, 15000),
-            }, bodyContainer.parentElement || bodyContainer);
+            });
             return;
           }
         }
@@ -1080,11 +1141,10 @@ function extractPageContent(expectedId, isArticleUrl) {
         clearInterval(timer);
         var contentArea = document.querySelector('[data-testid="primaryColumn"]') || mainEl;
         if (contentArea && contentArea.innerText.length > 200) {
-          var heading = document.querySelector('h1');
-          finishWithImages({
-            title: heading ? heading.innerText : document.title,
+          finishResult({
+            title: extractArticleTitle(contentArea),
             body: contentArea.innerText.slice(0, 15000),
-          }, contentArea);
+          });
         } else {
           resolve(null);
         }

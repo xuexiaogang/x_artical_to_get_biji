@@ -59,7 +59,8 @@
     try {
       await expandShowMore(article);
       const tweetData = extractTweetContent(article);
-      const articleUrl = detectArticleUrl(article);
+      let articleUrl = detectArticleUrl(article);
+      articleUrl = chooseArticleFetchUrl(articleUrl, tweetData);
       const quotedTweetUrl = detectQuotedTweetUrl(article);
 
       const hasContent = tweetData.text || tweetData.cardText
@@ -96,16 +97,56 @@
     }
   }
 
+  function getXContentId(url) {
+    try {
+      const parsed = new URL(url, window.location.origin);
+      const match = parsed.pathname.match(/\/status\/(\d+)/)
+        || parsed.pathname.match(/\/i\/article\/(\d+)/)
+        || parsed.pathname.match(/\/articles?\/(\d+)/);
+      return match ? match[1] : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function getCurrentStatusUrl() {
+    try {
+      const parsed = new URL(window.location.href);
+      const match = parsed.pathname.match(/^\/([^/]+)\/status\/(\d+)/);
+      if (!match) return '';
+      return parsed.origin + '/' + match[1] + '/status/' + match[2];
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function chooseArticleFetchUrl(articleUrl, tweetData) {
+    const tweetUrl = tweetData.tweetUrl || tweetData.url || '';
+    const tweetId = getXContentId(tweetUrl);
+    const articleId = getXContentId(articleUrl);
+    if (tweetId && articleId && tweetId !== articleId) {
+      markTweetDataAsStale(tweetData);
+      return tweetUrl;
+    }
+    return articleUrl;
+  }
+
+  function markTweetDataAsStale(tweetData) {
+    tweetData.text = '';
+    tweetData.quotedText = '';
+    tweetData.cardText = '';
+    tweetData.fallbackText = '';
+    tweetData.articleTitle = '';
+    tweetData.referencedUrls = [];
+    tweetData.staleDom = true;
+  }
+
   function buildGetnoteStatusText(getnote) {
     if (!getnote || getnote.status === 'skipped') return '';
 
     if (getnote.status === 'saved') {
-      const imageText = typeof getnote.imageCount === 'number'
-        && getnote.imageCount > 0
-        ? '，图片 ' + getnote.imageCount + ' 张'
-        : '';
       const urlText = getnote.noteUrl ? '\n- ' + getnote.noteUrl : '';
-      return '**Get 笔记**\n- 已保存正文' + imageText + urlText;
+      return '**Get 笔记**\n- 已保存文字内容' + urlText;
     }
 
     if (getnote.status === 'missing_credentials' || getnote.status === 'missing_key') {
@@ -164,21 +205,22 @@
 
   function extractTweetContent(article) {
     const tweetTextEl = article.querySelector('[data-testid="tweetText"]');
-    const text = tweetTextEl ? tweetTextEl.innerText : '';
+    let text = tweetTextEl ? tweetTextEl.innerText : '';
 
     const authorEl = article.querySelector('[data-testid="User-Name"]');
     const author = authorEl ? authorEl.innerText.split('\n')[0] : '';
 
     const quotedTweet = article.querySelector('[data-testid="quoteTweet"]');
-    const quotedText = quotedTweet
+    let quotedText = quotedTweet
       ? (quotedTweet.querySelector('[data-testid="tweetText"]')?.innerText || '') : '';
     const quotedAuthorEl = quotedTweet
       ? quotedTweet.querySelector('[data-testid="User-Name"]') : null;
     const quotedAuthor = quotedAuthorEl ? quotedAuthorEl.innerText.split('\n')[0] : '';
 
     const cardEl = article.querySelector('[data-testid="card.wrapper"]');
-    const cardText = cardEl ? cardEl.innerText : '';
-    const referencedUrls = collectReferencedUrls(article, quotedTweet);
+    let cardText = cardEl ? cardEl.innerText : '';
+    let articleTitle = extractArticleTitle(article, cardEl, author);
+    let referencedUrls = collectReferencedUrls(article, quotedTweet);
 
     let fallbackText = '';
     if (!text && !cardText) {
@@ -201,27 +243,107 @@
         clone.querySelectorAll('[role="group"]').forEach((g) => g.remove());
         fallbackText = clone.innerText.trim();
       }
+      if (!articleTitle) {
+        articleTitle = pickArticleTitleFromText(fallbackText, author);
+      }
     }
 
-    // Extract the tweet's own permalink (timestamp link, not inside quoted tweet)
-    let tweetUrl = window.location.href;
+    // Extract the tweet's own permalink (timestamp link, not inside quoted tweet).
+    // On X status pages, prefer the current address bar URL; during SPA transitions
+    // old tweet DOM can briefly remain mounted and expose stale timestamp links.
+    const currentStatusUrl = getCurrentStatusUrl();
+    const currentStatusId = getXContentId(currentStatusUrl);
+    let domStatusId = '';
+    let staleDom = false;
+    let tweetUrl = currentStatusUrl || window.location.href;
     const allStatusLinks = article.querySelectorAll('a[href*="/status/"]');
     for (const link of allStatusLinks) {
       if (quotedTweet && quotedTweet.contains(link)) continue;
       if (link.querySelector('time')) {
         const href = link.getAttribute('href') || '';
-        tweetUrl = href.startsWith('/') ? 'https://x.com' + href : (href || tweetUrl);
+        const candidate = href.startsWith('/') ? 'https://x.com' + href : (href || '');
+        const candidateId = getXContentId(candidate);
+        if (!domStatusId && candidateId) domStatusId = candidateId;
+        if (currentStatusId && candidateId !== currentStatusId) continue;
+        tweetUrl = candidate || tweetUrl;
         break;
       }
+    }
+
+    if (currentStatusId && domStatusId && currentStatusId !== domStatusId) {
+      staleDom = true;
+      text = '';
+      quotedText = '';
+      cardText = '';
+      fallbackText = '';
+      articleTitle = '';
+      referencedUrls = [];
     }
 
     // Extract engagement metrics (replies, retweets, likes, views)
     const metrics = extractEngagementMetrics(article);
 
     return {
-      text, author, quotedText, quotedAuthor, cardText, fallbackText,
-      tweetUrl, url: window.location.href, metrics, referencedUrls,
+      text, author, quotedText, quotedAuthor, cardText, fallbackText, articleTitle,
+      tweetUrl, url: window.location.href, metrics, referencedUrls, staleDom,
     };
+  }
+
+  function cleanArticleTitle(text) {
+    return (text || '')
+      .replace(/\u00a0/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/^["“「'‘]+/, '')
+      .replace(/["”」'’]+$/, '')
+      .trim();
+  }
+
+  function isLikelyArticleTitleLine(text, author) {
+    const value = cleanArticleTitle(text);
+    if (!value || value.length < 6 || value.length > 180) return false;
+    if (author && value === cleanArticleTitle(author)) return false;
+    if (/^@\w+$/.test(value)) return false;
+    if (/^(X|Twitter|Home|(?:X\s+)?Artic(?:le|al)s?|Follow|Following|关注|已关注|回关|Edited)$/i.test(value)) return false;
+    if (/^\d{1,2}月\d{1,2}日$/.test(value)) return false;
+    if (/^\d{1,2}\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(value)) return false;
+    if (/^[\d,.]+[万亿KkMm]?$/.test(value)) return false;
+    if (/^https?:\/\//i.test(value)) return false;
+    return true;
+  }
+
+  function pickArticleTitleFromText(text, author) {
+    const lines = (text || '')
+      .split('\n')
+      .map((line) => cleanArticleTitle(line))
+      .filter(Boolean);
+
+    let best = '';
+    for (const line of lines) {
+      if (!isLikelyArticleTitleLine(line, author)) continue;
+      if (!best || line.length > best.length) best = line;
+    }
+    return best;
+  }
+
+  function extractArticleTitle(article, cardEl, author) {
+    const articleLinks = article.querySelectorAll('a[href*="/article"], a[href*="/articles/"]');
+    for (const link of articleLinks) {
+      const title = pickArticleTitleFromText(link.innerText || link.textContent || '', author);
+      if (title) return title;
+    }
+
+    if (cardEl) {
+      const title = pickArticleTitleFromText(cardEl.innerText || cardEl.textContent || '', author);
+      if (title) return title;
+    }
+
+    const headings = article.querySelectorAll('h1, [role="heading"][aria-level="1"]');
+    for (const heading of headings) {
+      const title = cleanArticleTitle(heading.innerText || heading.textContent || '');
+      if (isLikelyArticleTitleLine(title, author)) return title;
+    }
+
+    return '';
   }
 
   // Collect external links referenced by the bookmarked post itself.

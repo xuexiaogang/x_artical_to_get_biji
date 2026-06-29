@@ -281,7 +281,7 @@ function updateGetnoteCredentialState(hasClientId, hasKey, setupRequired) {
     badge.textContent = '已配置';
     badge.classList.remove('missing');
     badge.classList.add('ready');
-    hint.textContent = '收藏 X 帖子或 Article 时自动保存正文和图片到 Get 笔记';
+    hint.textContent = '收藏 X 帖子或 Article 时自动保存文字内容到 Get 笔记';
     return;
   }
 

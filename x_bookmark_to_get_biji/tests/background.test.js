@@ -32,6 +32,28 @@ function isAllowedFetchUrl(url) {
   }
 }
 
+function getXContentId(url) {
+  try {
+    var parsed = new URL(url);
+    var match = parsed.pathname.match(/\/status\/(\d+)/)
+      || parsed.pathname.match(/\/i\/article\/(\d+)/)
+      || parsed.pathname.match(/\/articles?\/(\d+)/);
+    return match ? match[1] : '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function chooseArticleFetchUrl(articleUrl, tweetData) {
+  var tweetUrl = (tweetData && (tweetData.tweetUrl || tweetData.url)) || '';
+  var tweetId = getXContentId(tweetUrl);
+  var articleId = getXContentId(articleUrl);
+  if (tweetId && articleId && tweetId !== articleId) {
+    return tweetUrl;
+  }
+  return articleUrl;
+}
+
 function buildFileName(tweetData, articleContent, isArticle) {
   var handle = 'unknown';
   var tweetUrl = tweetData.tweetUrl || tweetData.url || '';
@@ -100,15 +122,78 @@ function stripArticleMetadataPrefix(body, title, author) {
   return lines.slice(i).join('\n').trim();
 }
 
+function normalizeGetnoteTitle(title) {
+  var value = (title || '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/[\n\r]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!value) return '';
+
+  value = value
+    .replace(/\s+\|\s+(?:X|Twitter)$/i, '')
+    .replace(/\s+\/\s+(?:X|Twitter)$/i, '')
+    .replace(/\s+-\s+(?:X|Twitter)$/i, '')
+    .trim();
+
+  var quotedTitle = value.match(/^.+?\s+on\s+X[:：]\s*["“「]?(.+?)["”」]?\s*$/i)
+    || value.match(/^X\s+上的.+?[:：]\s*["“「]?(.+?)["”」]?\s*$/i)
+    || value.match(/^.+?在\s*X\s*上[:：]\s*["“「]?(.+?)["”」]?\s*$/i);
+  if (quotedTitle && quotedTitle[1]) {
+    value = quotedTitle[1].trim();
+  }
+
+  return value
+    .replace(/^["“「'‘]+/, '')
+    .replace(/["”」'’]+$/, '')
+    .trim();
+}
+
+function isUsefulGetnoteTitle(title) {
+  var value = normalizeGetnoteTitle(title);
+  if (!value || value.length < 2) return false;
+  if (/^(X|Twitter|Home|(?:X\s+)?Artic(?:le|al)s?|Notifications|Messages|Bookmarks)$/i.test(value)) return false;
+  return true;
+}
+
+function deriveGetnoteTitleFromArticleBody(body, author) {
+  var cleanAuthor = normalizeGetnoteTitle((author || '').split('\n')[0]);
+  var lines = (body || '').split('\n');
+  var maxScan = Math.min(lines.length, 20);
+
+  for (var i = 0; i < maxScan; i++) {
+    var title = normalizeGetnoteTitle(lines[i]);
+    if (!isUsefulGetnoteTitle(title)) continue;
+    if (cleanAuthor && title === cleanAuthor) continue;
+    if (/^@\w+$/.test(title)) continue;
+    if (title === '·') continue;
+    if (/^(Follow|Following|关注|已关注|回关|Edited)$/i.test(title)) continue;
+    if (/^\d{1,2}月\d{1,2}日$/.test(title)) continue;
+    if (/^\d{1,2}\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(title)) continue;
+    if (/^[\d,.]+[万亿KkMm]?$/.test(title)) continue;
+    return title;
+  }
+
+  return '';
+}
+
 function buildGetnoteTitle(tweetData, articleContent) {
-  var title = (articleContent && articleContent.title)
-    || tweetData.text
-    || tweetData.cardText
-    || tweetData.fallbackText
-    || tweetData.quotedText
-    || 'X Article';
-  title = title.replace(/[\n\r]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return title.slice(0, 120) || 'X Article';
+  var candidates = [
+    articleContent && articleContent.title,
+    articleContent && deriveGetnoteTitleFromArticleBody(articleContent.body, tweetData.author),
+    tweetData.articleTitle,
+    tweetData.text,
+    tweetData.cardText,
+    tweetData.fallbackText,
+    tweetData.quotedText,
+  ];
+
+  for (var i = 0; i < candidates.length; i++) {
+    var title = normalizeGetnoteTitle(candidates[i]);
+    if (isUsefulGetnoteTitle(title)) return title.slice(0, 120);
+  }
+
+  return 'X Article';
 }
 
 function buildGetnoteBody(tweetData, articleContent) {
@@ -150,7 +235,6 @@ function buildGetnoteMarkdown(tweetData, articleContent) {
   var author = tweetData.author || 'unknown';
   var sourceUrl = tweetData.tweetUrl || tweetData.url || '';
   var cleanBody = buildGetnoteBody(tweetData, articleContent);
-  var imageUrls = (articleContent && articleContent.imageUrls) || [];
   var lines = [];
 
   lines.push('# ' + title);
@@ -161,16 +245,6 @@ function buildGetnoteMarkdown(tweetData, articleContent) {
   lines.push('## 原文');
   lines.push('');
   lines.push(cleanBody || '（未提取到正文）');
-
-  if (imageUrls.length > 0) {
-    lines.push('');
-    lines.push('## 图片');
-    lines.push('');
-    imageUrls.forEach(function (url, index) {
-      lines.push('![' + title + ' - image ' + (index + 1) + '](' + escapeMarkdownLinkUrl(url) + ')');
-      lines.push('');
-    });
-  }
 
   if (tweetData.referencedUrls && tweetData.referencedUrls.length > 0) {
     lines.push('');
@@ -283,6 +357,22 @@ describe('isAllowedFetchUrl', () => {
 
   it('rejects empty string', () => {
     expect(isAllowedFetchUrl('')).toBe(false);
+  });
+});
+
+describe('chooseArticleFetchUrl', () => {
+  it('keeps a matching article URL', () => {
+    expect(chooseArticleFetchUrl(
+      'https://x.com/i/article/2071431813533491586',
+      { tweetUrl: 'https://x.com/ianneo_ai/status/2071431813533491586' }
+    )).toBe('https://x.com/i/article/2071431813533491586');
+  });
+
+  it('falls back to the current tweet URL when X returns stale article DOM', () => {
+    expect(chooseArticleFetchUrl(
+      'https://x.com/i/article/2071253665093194144',
+      { tweetUrl: 'https://x.com/ianneo_ai/status/2071431813533491586' }
+    )).toBe('https://x.com/ianneo_ai/status/2071431813533491586');
   });
 });
 
@@ -435,11 +525,60 @@ describe('Get Note helpers', () => {
     expect(title).toBe('My Great Article');
   });
 
+  it('cleans X wrapper text from article titles', () => {
+    expect(buildGetnoteTitle({}, { title: 'Jane on X: "Actual Article Title"' })).toBe(
+      'Actual Article Title'
+    );
+    expect(buildGetnoteTitle({}, { title: 'Actual Article Title / X' })).toBe(
+      'Actual Article Title'
+    );
+  });
+
+  it('falls back when the fetched article title is generic X chrome', () => {
+    var title = buildGetnoteTitle(
+      { cardText: 'Card Preview Article Title' },
+      { title: 'Articles' }
+    );
+    expect(title).toBe('Card Preview Article Title');
+  });
+
+  it('uses the article title extracted from the original page when fetched title is generic', () => {
+    var title = buildGetnoteTitle(
+      {
+        articleTitle: 'AI 时代最危险的错觉，就是你觉得自己什么都能做',
+        cardText: 'Card Preview Article Title',
+      },
+      { title: 'X Article' }
+    );
+    expect(title).toBe('AI 时代最危险的错觉，就是你觉得自己什么都能做');
+  });
+
+  it('treats misspelled generic X Artical as unusable', () => {
+    var title = buildGetnoteTitle(
+      {
+        articleTitle: 'AI 时代最危险的错觉，就是你觉得自己什么都能做',
+      },
+      { title: 'X Artical' }
+    );
+    expect(title).toBe('AI 时代最危险的错觉，就是你觉得自己什么都能做');
+  });
+
+  it('derives the article title from fetched body when DOM title fallback was discarded', () => {
+    var title = buildGetnoteTitle(
+      { author: 'Ianneo' },
+      {
+        title: 'X Artical',
+        body: 'AI 时代最危险的错觉，就是你觉得自己什么都能做\nIanneo\n@ianneo_ai\n·\n正文第一段',
+      }
+    );
+    expect(title).toBe('AI 时代最危险的错觉，就是你觉得自己什么都能做');
+  });
+
   it('falls back to X Article when no title source exists', () => {
     expect(buildGetnoteTitle({}, null)).toBe('X Article');
   });
 
-  it('builds markdown with cleaned article body and images', () => {
+  it('builds markdown with cleaned article body and omits article images', () => {
     var markdown = buildGetnoteMarkdown(
       {
         author: 'Jane',
@@ -454,7 +593,8 @@ describe('Get Note helpers', () => {
     expect(markdown).toContain('# Launch Notes');
     expect(markdown).toContain('Actual article body');
     expect(markdown).not.toContain('@jane');
-    expect(markdown).toContain('![Launch Notes - image 1](https://pbs.twimg.com/media/foo?format=jpg&name=large)');
+    expect(markdown).not.toContain('## 图片');
+    expect(markdown).not.toContain('pbs.twimg.com/media/foo');
   });
 
   it('builds markdown from a regular X post without article content', () => {
